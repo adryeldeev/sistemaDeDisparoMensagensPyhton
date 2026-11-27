@@ -42,7 +42,7 @@ class Parada:
 
 
 def dentro_do_horario(cfg: config.Config, agora: datetime) -> bool:
-    return agora.weekday() < 5 and cfg.hora_inicio <= agora.time() < cfg.hora_fim
+    return agora.weekday() < 5 and any(i <= agora.time() < f for i, f in cfg.janelas)
 
 
 def esperar(segundos: float, parada: Parada, motivo: str) -> None:
@@ -136,7 +136,7 @@ def disparar(cfg: config.Config, variacoes: list[str], pendentes: list[Contato],
                 print(f"Cota desta execução atingida ({cota} envios).")
                 break
             if not dentro_do_horario(cfg, datetime.now(cfg.fuso)):
-                print("Saiu do horário comercial; encerrando.")
+                print("Fim da janela de horário; encerrando.")
                 break
 
             n, texto = montar_mensagem(variacoes, c.variaveis())
@@ -167,7 +167,8 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
     parser = argparse.ArgumentParser(description="Dispara mensagens de prospecção pelo WhatsApp Web.")
-    parser.add_argument("arquivo", help="planilha de contatos (.csv ou .xlsx)")
+    parser.add_argument("arquivo", nargs="?",
+                        help="planilha de contatos (.csv ou .xlsx); se omitido, usa PLANILHA do .env")
     parser.add_argument("--limite", type=int, help="máximo de envios nesta execução")
     parser.add_argument("--incluir-com-site", action="store_true", help="não pula quem já tem site")
     modo = parser.add_mutually_exclusive_group()
@@ -178,9 +179,13 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--limite deve ser 1 ou mais")
 
     cfg = config.carregar()
+    arquivo = args.arquivo or cfg.planilha
+    if not arquivo:
+        parser.error("informe a planilha ou defina PLANILHA no .env")
+    print(f"\n=== {datetime.now(cfg.fuso):%d/%m/%Y %H:%M} - planilha: {arquivo} ===")
     try:
         variacoes = carregar_variacoes(cfg.arquivo_mensagens)
-        df = ler_planilha(args.arquivo)
+        df = ler_planilha(arquivo)
         colunas = detectar_colunas(df.columns)
     except ColunasNaoEncontradas as e:
         print(e)
@@ -202,7 +207,7 @@ def main(argv: list[str] | None = None) -> int:
 
     agora = datetime.now(cfg.fuso)
     if not args.simular and not dentro_do_horario(cfg, agora):
-        print(f"Fora do horário comercial (seg a sex, {cfg.hora_inicio:%H:%M}-{cfg.hora_fim:%H:%M}, "
+        print(f"Fora do horário de envio (seg a sex, {config.descrever_janelas(cfg.janelas)}, "
               f"horário de Brasília). Agora: {agora:%d/%m %H:%M}. Nada foi enviado.")
         return 0
 

@@ -56,10 +56,22 @@ Variações separadas por uma linha só com `---`. Uma é sorteada por contato.
 - **Nunca envia duas vezes:** todo resultado vai para `enviados.csv`. Números com `ENVIADO` ou `SEM_WHATSAPP` não são contatados de novo, em nenhuma planilha. `FALHOU` é tentado de novo na próxima execução.
 - **Intervalo:** aleatório entre `INTERVALO_MIN` e `INTERVALO_MAX` segundos, mais uma pausa de 5 a 10 min a cada 10 envios.
 - **Limite diário:** `LIMITE_DIARIO` envios por dia (contados no `enviados.csv`).
-- **Horário:** só envia de segunda a sexta, entre `HORA_INICIO` e `HORA_FIM` (horário de Brasília). `--simular` e `--teste` ignoram o horário.
+- **Horário:** só envia de segunda a sexta, dentro das janelas de `HORARIOS` (ex.: `08:00-12:00,14:00-16:00`, horário de Brasília). Se a janela fechar no meio, encerra. `--simular` e `--teste` ignoram o horário.
 - **`--teste`** usa a primeira linha válida da planilha para preencher as variáveis. O envio fica registrado como `[TESTE]` e não conta no limite nem bloqueia contatos.
 
 `enviados.csv` tem as colunas `data_hora, telefone, nome, cidade, status, variacao, erro`. Status: `ENVIADO`, `FALHOU`, `SEM_WHATSAPP`, `INVALIDO`, `PULADO_TEM_SITE`, `PULADO_DUPLICADO`.
+
+## Envio automático (Agendador de Tarefas)
+
+Sem informar arquivo, o script usa `PLANILHA` do `.env`. O [executar.bat](executar.bat) roda assim e grava a saída em `disparo.log`.
+
+Duas tarefas no Agendador de Tarefas do Windows chamam o `executar.bat` de segunda a sexta: **Disparador WhatsApp 08h00** e **Disparador WhatsApp 14h00**. O computador precisa estar ligado e com o usuário logado. Se estiver desligado no horário, a tarefa roda quando ligar (e só envia se ainda estiver dentro da janela).
+
+```powershell
+Disable-ScheduledTask -TaskName "Disparador WhatsApp*"   # pausar
+Enable-ScheduledTask  -TaskName "Disparador WhatsApp*"   # retomar
+Unregister-ScheduledTask -TaskName "Disparador WhatsApp*" -Confirm:$false   # remover
+```
 
 ## Se parar de funcionar
 
