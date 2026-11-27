@@ -1,3 +1,3 @@
 Oi, tudo certo? Aqui é o Adryel.
-Procurei a {{nome}} na internet e  vi que vocês não tem um site.
+Procurei por {{nome}} na internet e vi que vocês não têm um site.
 Posso mostrar como fica o seu?
