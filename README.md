@@ -63,9 +63,9 @@ Variações separadas por uma linha só com `---`. Uma é sorteada por contato.
 
 ## Envio automático (Agendador de Tarefas)
 
-Sem informar arquivo, o script usa `PLANILHA` do `.env`. O [executar.bat](executar.bat) roda assim e grava a saída em `disparo.log`.
+Sem informar arquivo, o script usa `PLANILHA` do `.env`. O [executar.bat](executar.bat) roda assim e grava a saída em `disparo.log`. O [executar-oculto.vbs](executar-oculto.vbs) chama o `.bat` sem janela de console, para ela não ser fechada sem querer. Só o Chromium aparece: não clique nem digite nele enquanto estiver enviando.
 
-Duas tarefas no Agendador de Tarefas do Windows chamam o `executar.bat` de segunda a sexta: **Disparador WhatsApp 08h00** e **Disparador WhatsApp 14h00**. O computador precisa estar ligado e com o usuário logado. Se estiver desligado no horário, a tarefa roda quando ligar (e só envia se ainda estiver dentro da janela).
+Duas tarefas no Agendador de Tarefas do Windows chamam o `executar-oculto.vbs` de segunda a sexta: **Disparador WhatsApp 08h00** e **Disparador WhatsApp 14h00**. O computador precisa estar ligado e com o usuário logado. Se estiver desligado no horário, a tarefa roda quando ligar (e só envia se ainda estiver dentro da janela).
 
 ```powershell
 Disable-ScheduledTask -TaskName "Disparador WhatsApp*"   # pausar
