@@ -1,11 +1,3 @@
-{Olá|Oi|Bom dia}, tudo bem? Meu nome é [SEU NOME].
-Vi a {{nome}} no Google e reparei que vocês ainda não têm um site.
-Eu crio sites {simples e rápidos|profissionais e acessíveis} para {{categoria}} em {{cidade}}. Posso te mostrar alguns exemplos?
----
-{Oi|Olá}, tudo certo? Aqui é o [SEU NOME].
-Procurei a {{nome}} na internet e não encontrei um site de vocês. Hoje muita gente pesquisa no Google antes de ligar ou visitar.
-{Faz sentido|Tem interesse em} conversarmos rapidinho sobre isso?
----
-{Bom dia|Olá}! Tudo bem por aí?
-Sou o [SEU NOME] e trabalho criando sites para {empresas|negócios} da região.
-Notei que a {{nome}} ainda não tem site. Posso te mandar uma proposta sem compromisso?
+Oi, tudo certo? Aqui é o Adryel.
+Procurei a {{nome}} na internet e  vi que vocês não tem um site.
+Posso mostrar como fica o seu?
