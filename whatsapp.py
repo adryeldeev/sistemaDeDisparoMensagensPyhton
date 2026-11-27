@@ -24,7 +24,8 @@ SEL_ID_MSG = "[data-id]"                                 # elemento com o id ún
 SEL_PENDENTE = ('[aria-label*="Pendente"], [aria-label*="Pending"], '
                 'span[data-icon="msg-time"]')            # reloginho de mensagem ainda não enviada
 TXT_NUMERO_INVALIDO = re.compile(
-    r"(n[úu]mero de telefone compartilhado.*inv[áa]lido|phone number shared via url is invalid)",
+    r"(n[úu]mero de telefone compartilhado.*inv[áa]lido|phone number shared via url is invalid"
+    r"|n[ãa]o est[áa] no WhatsApp|is(n't| not) on WhatsApp)",
     re.IGNORECASE,
 )
 
