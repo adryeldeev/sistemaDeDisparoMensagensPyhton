@@ -1,0 +1,12 @@
+# configuração e dados pessoais
+.env
+perfil_whatsapp/
+enviados.csv
+*.xlsx
+*.csv
+
+# python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/

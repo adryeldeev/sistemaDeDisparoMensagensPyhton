@@ -1,0 +1,72 @@
+# Disparador de WhatsApp
+
+Script que lê uma planilha de contatos (empresas sem site) e envia uma mensagem de prospecção pelo seu WhatsApp Web, um contato por vez, com intervalo aleatório entre os envios.
+
+> **Atenção:** o WhatsApp proíbe automação e mensagens em massa não solicitadas. Os intervalos e o limite diário reduzem o risco, mas o número pode ser bloqueado. Use por sua conta e risco.
+
+## Instalação (Windows)
+
+```powershell
+python -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements.txt
+playwright install chromium
+copy .env.example .env      # depois edite o .env
+```
+
+Edite `mensagens.txt` (troque `[SEU NOME]`) e o `.env` (principalmente `MEU_NUMERO_TESTE`).
+
+## Uso
+
+```powershell
+python disparador.py contatos.csv --simular    # não envia nada, mostra cada mensagem
+python disparador.py contatos.csv --teste      # envia 1 mensagem real só para MEU_NUMERO_TESTE
+python disparador.py contatos.csv              # envio real
+python disparador.py contatos.xlsx --limite 30 # no máximo 30 envios nesta execução
+python disparador.py contatos.csv --incluir-com-site
+```
+
+Na primeira execução real o navegador abre com o QR code. Escaneie pelo celular (Aparelhos conectados) e a sessão fica salva em `perfil_whatsapp/`. Nas próximas, já entra logado.
+
+**Ctrl+C** uma vez: termina depois do envio atual. Duas vezes: sai na hora. Rodar de novo continua de onde parou.
+
+## Planilha
+
+CSV (separador `,` `;` ou tab) ou XLSX. As colunas são reconhecidas pelo nome, sem diferenciar maiúsculas e acentos (também por prefixo, ex.: "Nome Fantasia"):
+
+| Campo | Nomes aceitos | |
+|---|---|---|
+| nome | nome, name, title, empresa | obrigatório |
+| telefone | telefone, phone, celular, whatsapp | obrigatório |
+| site | site, website | opcional; quem tem site é pulado |
+| cidade | cidade, city, municipio | opcional |
+| categoria | categoria, category, ramo, segmento | opcional |
+
+Telefones: só celulares brasileiros. Coloca o `55` se faltar e o 9º dígito quando o número vem com 8 dígitos após o DDD começando com 6–9. Fixos (2–5) e números inválidos são registrados como `INVALIDO` com o motivo.
+
+## Mensagens (`mensagens.txt`)
+
+Variações separadas por uma linha só com `---`. Uma é sorteada por contato.
+
+- Spintax: `{Olá|Oi|Bom dia}` (pode aninhar).
+- Variáveis: `{{nome}}`, `{{cidade}}`, `{{categoria}}`. Se o contato não tiver o valor, a variável some sem deixar espaço sobrando.
+
+## Regras
+
+- **Nunca envia duas vezes:** todo resultado vai para `enviados.csv`. Números com `ENVIADO` ou `SEM_WHATSAPP` não são contatados de novo, em nenhuma planilha. `FALHOU` é tentado de novo na próxima execução.
+- **Intervalo:** aleatório entre `INTERVALO_MIN` e `INTERVALO_MAX` segundos, mais uma pausa de 5 a 10 min a cada 10 envios.
+- **Limite diário:** `LIMITE_DIARIO` envios por dia (contados no `enviados.csv`).
+- **Horário:** só envia de segunda a sexta, entre `HORA_INICIO` e `HORA_FIM` (horário de Brasília). `--simular` e `--teste` ignoram o horário.
+- **`--teste`** usa a primeira linha válida da planilha para preencher as variáveis. O envio fica registrado como `[TESTE]` e não conta no limite nem bloqueia contatos.
+
+`enviados.csv` tem as colunas `data_hora, telefone, nome, cidade, status, variacao, erro`. Status: `ENVIADO`, `FALHOU`, `SEM_WHATSAPP`, `INVALIDO`, `PULADO_TEM_SITE`, `PULADO_DUPLICADO`.
+
+## Se parar de funcionar
+
+O WhatsApp Web muda o HTML de vez em quando. Os seletores estão todos no topo de [whatsapp.py](whatsapp.py). Ajuste-os ali.
+
+## Testes
+
+```powershell
+python -m pytest
+```

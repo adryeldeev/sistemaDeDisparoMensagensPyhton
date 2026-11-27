@@ -1,0 +1,259 @@
+"""Disparador de mensagens de prospecção pelo WhatsApp Web.
+
+Uso:
+    python disparador.py contatos.csv
+    python disparador.py contatos.xlsx --limite 30
+    python disparador.py contatos.csv --teste
+    python disparador.py contatos.csv --simular
+"""
+from __future__ import annotations
+
+import argparse
+import random
+import signal
+import sys
+import time
+from collections import Counter
+from datetime import datetime
+
+import config
+from contatos import (ColunasNaoEncontradas, Contato, Descartado, detectar_colunas,
+                      ler_planilha, normalizar_telefone, preparar_contatos)
+from mensagens import carregar_variacoes, montar_mensagem
+from registro import (ENVIADO, FALHOU, INVALIDO, NOME_TESTE, PULADO_DUPLICADO,
+                      PULADO_TEM_SITE, SEM_WHATSAPP, Registro)
+
+ENVIOS_ATE_PAUSA_LONGA = 10
+PAUSA_LONGA_S = (300, 600)
+JA_CONTATADO = "JA_CONTATADO"  # só para o resumo
+
+
+class Parada:
+    """1º Ctrl+C: termina depois do envio atual. 2º Ctrl+C: sai na hora."""
+
+    def __init__(self):
+        self.pedida = False
+
+    def __call__(self, signum, frame):
+        if self.pedida:
+            raise KeyboardInterrupt
+        self.pedida = True
+        print("\n>> Ctrl+C: vou parar depois do envio atual (Ctrl+C de novo para sair já).", flush=True)
+
+
+def dentro_do_horario(cfg: config.Config, agora: datetime) -> bool:
+    return agora.weekday() < 5 and cfg.hora_inicio <= agora.time() < cfg.hora_fim
+
+
+def esperar(segundos: float, parada: Parada, motivo: str) -> None:
+    print(f"   ... {motivo}: {segundos:.0f}s", flush=True)
+    fim = time.monotonic() + segundos
+    while not parada.pedida and (resta := fim - time.monotonic()) > 0:
+        time.sleep(min(1.0, resta))
+
+
+def tel_fmt(numero: str) -> str:
+    return f"+{numero[:2]} {numero[2:4]} {numero[4:-4]}-{numero[-4:]}" if len(numero) >= 12 else numero
+
+
+def mostrar_descartados(descartados: list[Descartado]) -> None:
+    if not descartados:
+        return
+    print(f"\nDescartados da planilha ({len(descartados)}):")
+    for d in descartados:
+        c = d.contato
+        print(f"  linha {c.linha}: {d.status} ({d.motivo}) - {c.nome or '(sem nome)'} - {c.telefone_original}")
+
+
+def registrar_descartados(registro: Registro, descartados: list[Descartado]) -> None:
+    for d in descartados:
+        c = d.contato
+        telefone = c.telefone or c.telefone_original
+        if not registro.ja_registrado(telefone, c.nome, d.status):
+            registro.registrar(telefone, c.nome, c.cidade, d.status, "", d.motivo)
+
+
+def imprimir_resumo(resumo: Counter, faltam: int, simulados: int | None = None) -> None:
+    pulados = resumo[PULADO_TEM_SITE] + resumo[PULADO_DUPLICADO] + resumo[JA_CONTATADO]
+    print("\n========== RESUMO ==========")
+    if simulados is not None:
+        print(f"Simulados (nada enviado): {simulados}")
+    else:
+        print(f"Enviados:          {resumo[ENVIADO]}")
+        print(f"Falhas:            {resumo[FALHOU]}")
+        print(f"Sem WhatsApp:      {resumo[SEM_WHATSAPP]}")
+    print(f"Inválidos:         {resumo[INVALIDO]}")
+    print(f"Pulados:           {pulados}  (tem site: {resumo[PULADO_TEM_SITE]}, "
+          f"duplicados: {resumo[PULADO_DUPLICADO]}, já contatados antes: {resumo[JA_CONTATADO]})")
+    print(f"Faltam na planilha: {faltam}")
+    print("============================")
+
+
+def modo_teste(cfg: config.Config, variacoes: list[str], contatos: list[Contato], registro: Registro) -> int:
+    numero, motivo = normalizar_telefone(cfg.meu_numero_teste)
+    if not numero:
+        print(f"MEU_NUMERO_TESTE inválido no .env ({cfg.meu_numero_teste!r}: {motivo}).")
+        return 1
+    valores = contatos[0].variaveis() if contatos else {}
+    n, texto = montar_mensagem(variacoes, valores)
+    print(f"Modo teste: enviando a variação {n} para {tel_fmt(numero)}"
+          + (f" com os dados de '{contatos[0].nome}'" if contatos else "") + ":\n")
+    print("   " + texto.replace("\n", "\n   ") + "\n")
+
+    from whatsapp import WhatsApp
+    with WhatsApp(cfg.perfil_dir) as wa:
+        wa.entrar()
+        status, erro = wa.enviar(numero, texto)
+    registro.registrar(numero, NOME_TESTE, "", status, n, erro)
+    print(f"Resultado: {status}" + (f" - {erro}" if erro else ""))
+    return 0 if status == ENVIADO else 1
+
+
+def simular(variacoes: list[str], pendentes: list[Contato], cota: int) -> int:
+    print()
+    selecionados = pendentes[:cota]
+    for i, c in enumerate(selecionados, 1):
+        n, texto = montar_mensagem(variacoes, c.variaveis())
+        print(f"[{i}/{len(selecionados)}] {c.nome} - {tel_fmt(c.telefone)} (linha {c.linha}) - variação {n}")
+        print("   " + texto.replace("\n", "\n   ") + "\n")
+    return len(selecionados)
+
+
+def disparar(cfg: config.Config, variacoes: list[str], pendentes: list[Contato],
+             cota: int, registro: Registro, resumo: Counter) -> None:
+    from whatsapp import WhatsApp
+
+    parada = Parada()
+    signal.signal(signal.SIGINT, parada)
+    enviados = 0
+    with WhatsApp(cfg.perfil_dir) as wa:
+        wa.entrar()
+        for i, c in enumerate(pendentes, 1):
+            if parada.pedida:
+                print("Parado pelo usuário.")
+                break
+            if enviados >= cota:
+                print(f"Cota desta execução atingida ({cota} envios).")
+                break
+            if not dentro_do_horario(cfg, datetime.now(cfg.fuso)):
+                print("Saiu do horário comercial; encerrando.")
+                break
+
+            n, texto = montar_mensagem(variacoes, c.variaveis())
+            print(f"[{i}/{len(pendentes)}] {c.nome} - {tel_fmt(c.telefone)} - variação {n}: ", end="", flush=True)
+            status, erro = wa.enviar(c.telefone, texto)
+            registro.registrar(c.telefone, c.nome, c.cidade, status, n, erro)
+            resumo[status] += 1
+            print(status + (f" - {erro}" if erro else ""), flush=True)
+
+            if not wa.ativo:
+                print("O navegador foi fechado; encerrando.")
+                break
+            if status == ENVIADO:
+                enviados += 1
+            if i == len(pendentes) or enviados >= cota or parada.pedida:
+                continue
+            if status == ENVIADO and enviados % ENVIOS_ATE_PAUSA_LONGA == 0:
+                esperar(random.uniform(*PAUSA_LONGA_S), parada, f"pausa longa após {enviados} envios")
+            else:
+                esperar(random.uniform(cfg.intervalo_min, cfg.intervalo_max), parada, "intervalo")
+        else:
+            if enviados < cota:
+                print("Todos os contatos da planilha foram processados.")
+
+
+def main(argv: list[str] | None = None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
+    parser = argparse.ArgumentParser(description="Dispara mensagens de prospecção pelo WhatsApp Web.")
+    parser.add_argument("arquivo", help="planilha de contatos (.csv ou .xlsx)")
+    parser.add_argument("--limite", type=int, help="máximo de envios nesta execução")
+    parser.add_argument("--incluir-com-site", action="store_true", help="não pula quem já tem site")
+    modo = parser.add_mutually_exclusive_group()
+    modo.add_argument("--teste", action="store_true", help="envia uma mensagem só para MEU_NUMERO_TESTE")
+    modo.add_argument("--simular", action="store_true", help="não envia nada, só mostra o que faria")
+    args = parser.parse_args(argv)
+    if args.limite is not None and args.limite < 1:
+        parser.error("--limite deve ser 1 ou mais")
+
+    cfg = config.carregar()
+    try:
+        variacoes = carregar_variacoes(cfg.arquivo_mensagens)
+        df = ler_planilha(args.arquivo)
+        colunas = detectar_colunas(df.columns)
+    except ColunasNaoEncontradas as e:
+        print(e)
+        return 1
+    except (FileNotFoundError, ValueError) as e:
+        print(f"Erro: {e}")
+        return 1
+
+    print("Colunas detectadas: " + ", ".join(f"{k} = '{v}'" for k, v in colunas.items()))
+    contatos, descartados = preparar_contatos(df, colunas, args.incluir_com_site)
+    registro = Registro(cfg.arquivo_registro, cfg.fuso)
+
+    if args.teste:
+        try:
+            return modo_teste(cfg, variacoes, contatos, registro)
+        except RuntimeError as e:
+            print(f"Erro: {e}")
+            return 1
+
+    agora = datetime.now(cfg.fuso)
+    if not args.simular and not dentro_do_horario(cfg, agora):
+        print(f"Fora do horário comercial (seg a sex, {cfg.hora_inicio:%H:%M}-{cfg.hora_fim:%H:%M}, "
+              f"horário de Brasília). Agora: {agora:%d/%m %H:%M}. Nada foi enviado.")
+        return 0
+
+    ja_contatados = registro.ja_contatados()
+    pendentes = [c for c in contatos if c.telefone not in ja_contatados]
+    resumo = Counter(d.status for d in descartados)
+    resumo[JA_CONTATADO] = len(contatos) - len(pendentes)
+
+    mostrar_descartados(descartados)
+    if not args.simular:
+        registrar_descartados(registro, descartados)
+
+    enviados_hoje = registro.enviados_hoje()
+    restante_hoje = max(0, cfg.limite_diario - enviados_hoje)
+    print(f"\nPlanilha: {len(df)} linhas, {len(contatos)} válidos, "
+          f"{resumo[JA_CONTATADO]} já contatados antes, {len(pendentes)} pendentes.")
+    print(f"Hoje: {enviados_hoje}/{cfg.limite_diario} enviados (limite diário).")
+
+    def faltam() -> int:
+        ja = registro.ja_contatados()
+        return sum(1 for c in contatos if c.telefone not in ja)
+
+    if args.simular:
+        cota = min(len(pendentes), args.limite or len(pendentes))
+        if restante_hoje < cota:
+            print(f"Obs.: no envio real, hoje sairiam no máximo {restante_hoje} (limite diário).")
+        imprimir_resumo(resumo, faltam(), simulados=simular(variacoes, pendentes, cota))
+        return 0
+
+    if restante_hoje == 0:
+        print(f"Limite diário de {cfg.limite_diario} envios já atingido. Volte amanhã.")
+        imprimir_resumo(resumo, faltam())
+        return 0
+    if not pendentes:
+        print("Nenhum contato pendente nesta planilha.")
+        imprimir_resumo(resumo, faltam())
+        return 0
+
+    cota = min(restante_hoje, args.limite or restante_hoje)
+    print(f"Vou enviar até {cota} mensagens agora.\n")
+    try:
+        disparar(cfg, variacoes, pendentes, cota, registro, resumo)
+    except KeyboardInterrupt:
+        print("\nInterrompido na hora. Confira no WhatsApp se o último contato recebeu a mensagem.")
+    except RuntimeError as e:
+        print(f"Erro: {e}")
+    if registro.enviados_hoje() >= cfg.limite_diario:
+        print(f"Limite diário de {cfg.limite_diario} envios atingido.")
+    imprimir_resumo(resumo, faltam())
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
