@@ -42,6 +42,11 @@ class ErroEnvio(Exception):
     pass
 
 
+def _normalizar(texto: str) -> str:
+    """Compara textos ignorando diferenças de espaços e quebras de linha."""
+    return " ".join(texto.split())
+
+
 class WhatsApp:
     def __init__(self, perfil_dir: Path):
         self.perfil_dir = Path(perfil_dir)
@@ -107,8 +112,21 @@ class WhatsApp:
 
             self.page.wait_for_timeout(1500)  # deixa o histórico da conversa carregar
             antes = self._id_ultima_mensagem()
-            caixa.click()
+            esperado = _normalizar(texto)
+
+            # Apaga rascunho que tenha ficado de uma tentativa anterior
+            if not self._limpar_caixa(caixa):
+                return FALHOU, "não consegui limpar a caixa de texto; nada foi enviado"
             self._digitar(texto)
+            if self._texto_caixa(caixa) != esperado:
+                # 2ª tentativa: insere cada linha de uma vez, sem tecla a tecla
+                if not self._limpar_caixa(caixa):
+                    return FALHOU, "não consegui limpar a caixa de texto; nada foi enviado"
+                self._inserir(texto)
+                if self._texto_caixa(caixa) != esperado:
+                    digitado = self._texto_caixa(caixa)
+                    self._limpar_caixa(caixa)
+                    return FALHOU, f"texto na caixa não confere com a mensagem; nada foi enviado ({digitado[:60]!r})"
             self.page.keyboard.press("Enter")
             self._confirmar(antes, texto)
             return ENVIADO, ""
@@ -118,6 +136,24 @@ class WhatsApp:
             return FALHOU, "timeout: " + str(e).splitlines()[0]
         except PlaywrightError as e:
             return FALHOU, str(e).splitlines()[0]
+
+    def _texto_caixa(self, caixa) -> str:
+        return _normalizar(caixa.inner_text(timeout=5000))
+
+    def _limpar_caixa(self, caixa) -> bool:
+        caixa.click()
+        self.page.keyboard.press("Control+A")
+        self.page.keyboard.press("Delete")
+        self.page.wait_for_timeout(300)
+        return self._texto_caixa(caixa) == ""
+
+    def _inserir(self, texto: str) -> None:
+        for i, linha in enumerate(texto.split("\n")):
+            if i:
+                self.page.keyboard.press("Shift+Enter")
+            if linha:
+                self.page.keyboard.insert_text(linha)
+            self.page.wait_for_timeout(200)
 
     def _digitar(self, texto: str) -> None:
         for i, linha in enumerate(texto.split("\n")):
