@@ -19,8 +19,10 @@ from registro import ENVIADO, FALHOU, SEM_WHATSAPP
 SEL_LOGADO = "#pane-side"                                # lista de conversas (sessão ativa)
 SEL_QR = "canvas[aria-label], div[data-ref]"             # QR code da tela de login
 SEL_CAIXA_TEXTO = 'footer div[contenteditable="true"]'   # caixa de digitar mensagem
-SEL_MSG_SAIDA = "div.message-out"                        # balões de mensagens enviadas por mim
-SEL_PENDENTE = 'span[data-icon="msg-time"]'              # reloginho de mensagem ainda não enviada
+SEL_LINHA_MSG = "#main div[role='row']"                  # cada mensagem da conversa aberta
+SEL_ID_MSG = "[data-id]"                                 # elemento com o id único da mensagem
+SEL_PENDENTE = ('[aria-label*="Pendente"], [aria-label*="Pending"], '
+                'span[data-icon="msg-time"]')            # reloginho de mensagem ainda não enviada
 TXT_NUMERO_INVALIDO = re.compile(
     r"(n[úu]mero de telefone compartilhado.*inv[áa]lido|phone number shared via url is invalid)",
     re.IGNORECASE,
@@ -103,11 +105,12 @@ class WhatsApp:
             if invalido.is_visible():
                 return SEM_WHATSAPP, "número sem WhatsApp"
 
-            antes = self.page.locator(SEL_MSG_SAIDA).count()
+            self.page.wait_for_timeout(1500)  # deixa o histórico da conversa carregar
+            antes = self._id_ultima_mensagem()
             caixa.click()
             self._digitar(texto)
             self.page.keyboard.press("Enter")
-            self._confirmar(antes)
+            self._confirmar(antes, texto)
             return ENVIADO, ""
         except ErroEnvio as e:
             return FALHOU, str(e)
@@ -124,15 +127,31 @@ class WhatsApp:
                 self.page.keyboard.type(caractere)
                 time.sleep(random.uniform(*ATRASO_TECLA_S))
 
-    def _confirmar(self, antes: int) -> None:
-        mensagens = self.page.locator(SEL_MSG_SAIDA)
+    def _id_ultima_mensagem(self) -> str | None:
+        ultima = self.page.locator(SEL_LINHA_MSG).last.locator(SEL_ID_MSG).first
+        try:
+            return ultima.get_attribute("data-id", timeout=1000)
+        except PlaywrightTimeout:
+            return None  # conversa nova, sem mensagens
+
+    def _confirmar(self, id_antes: str | None, texto: str) -> None:
+        """Confirma que surgiu uma mensagem nova no fim da conversa contendo o início do texto."""
+        trecho = next((l.strip() for l in texto.split("\n") if l.strip()), "")[:30]
+        ultima = self.page.locator(SEL_LINHA_MSG).last
         limite = time.monotonic() + TIMEOUT_CONFIRMA_S
-        while mensagens.count() <= antes:
+        while True:
+            id_agora = self._id_ultima_mensagem()
+            if id_agora and id_agora != id_antes:
+                try:
+                    if trecho in ultima.inner_text(timeout=1000):
+                        break
+                except PlaywrightTimeout:
+                    pass
             if time.monotonic() > limite:
                 raise ErroEnvio("a mensagem não apareceu no chat depois do Enter")
             self.page.wait_for_timeout(500)
         # Já apareceu no chat: espera o reloginho sumir, mas não falha por isso
         try:
-            mensagens.last.locator(SEL_PENDENTE).wait_for(state="detached", timeout=TIMEOUT_PENDENTE_MS)
+            ultima.locator(SEL_PENDENTE).first.wait_for(state="detached", timeout=TIMEOUT_PENDENTE_MS)
         except PlaywrightTimeout:
             pass
