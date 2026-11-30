@@ -21,6 +21,9 @@ NOME_TESTE = "[TESTE]"
 # Números com estes status não são contatados de novo, em nenhuma planilha.
 STATUS_JA_CONTATADO = {ENVIADO, SEM_WHATSAPP}
 
+# Depois de tantas falhas, o número é deixado de lado
+MAX_FALHAS = 3
+
 
 class Registro:
     def __init__(self, caminho: Path, fuso: ZoneInfo):
@@ -38,7 +41,16 @@ class Registro:
         return (l for l in self.linhas if l.get("nome") != NOME_TESTE)
 
     def ja_contatados(self) -> set[str]:
-        return {l["telefone"] for l in self._reais() if l.get("status") in STATUS_JA_CONTATADO}
+        """Números que não devem ser tentados de novo: já receberam, não têm WhatsApp
+        ou falharam MAX_FALHAS vezes."""
+        falhas: dict[str, int] = {}
+        bloqueados = set()
+        for l in self._reais():
+            if l.get("status") in STATUS_JA_CONTATADO:
+                bloqueados.add(l["telefone"])
+            elif l.get("status") == FALHOU:
+                falhas[l["telefone"]] = falhas.get(l["telefone"], 0) + 1
+        return bloqueados | {t for t, n in falhas.items() if n >= MAX_FALHAS}
 
     def enviados_hoje(self, hoje: date | None = None) -> int:
         prefixo = (hoje or datetime.now(self.fuso).date()).isoformat()

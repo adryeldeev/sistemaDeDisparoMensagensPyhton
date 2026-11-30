@@ -29,6 +29,8 @@ TXT_NUMERO_INVALIDO = re.compile(
     re.IGNORECASE,
 )
 
+PASTA_FALHAS = Path(__file__).resolve().parent / "falhas"   # prints das falhas, para diagnóstico
+
 URL_BASE = "https://web.whatsapp.com"
 URL_ENVIO = URL_BASE + "/send?phone={numero}"
 
@@ -99,15 +101,33 @@ class WhatsApp:
         raise RuntimeError("Não foi possível entrar no WhatsApp Web (QR code não lido a tempo?).")
 
     def enviar(self, numero: str, texto: str) -> tuple[str, str]:
-        """Retorna (status, erro)."""
-        try:
+        """Retorna (status, erro). Em caso de falha, salva um print em falhas/."""
+        status, erro = self._enviar(numero, texto)
+        if status == FALHOU and self.ativo:
+            try:
+                PASTA_FALHAS.mkdir(exist_ok=True)
+                self.page.screenshot(path=str(PASTA_FALHAS / f"{time.strftime('%Y-%m-%d_%H%M%S')}_{numero}.png"))
+            except PlaywrightError:
+                pass
+        return status, erro
+
+    def _abrir_conversa(self, numero: str, caixa, invalido) -> bool:
+        """Abre a conversa; se não carregar, recarrega uma vez."""
+        for _ in range(2):
             self.page.goto(URL_ENVIO.format(numero=numero), wait_until="domcontentloaded")
-            caixa = self.page.locator(SEL_CAIXA_TEXTO).first
-            invalido = self.page.get_by_text(TXT_NUMERO_INVALIDO).first
             try:
                 caixa.or_(invalido).first.wait_for(state="visible", timeout=TIMEOUT_CHAT_MS)
+                return True
             except PlaywrightTimeout:
-                return FALHOU, "timeout: a conversa não abriu em 30 s"
+                continue
+        return False
+
+    def _enviar(self, numero: str, texto: str) -> tuple[str, str]:
+        try:
+            caixa = self.page.locator(SEL_CAIXA_TEXTO).first
+            invalido = self.page.get_by_text(TXT_NUMERO_INVALIDO).first
+            if not self._abrir_conversa(numero, caixa, invalido):
+                return FALHOU, "timeout: a conversa não abriu (2 tentativas de 30 s)"
             if invalido.is_visible():
                 return SEM_WHATSAPP, "número sem WhatsApp"
 
