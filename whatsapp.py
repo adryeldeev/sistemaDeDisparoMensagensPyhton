@@ -28,6 +28,7 @@ TXT_NUMERO_INVALIDO = re.compile(
     r"|n[ãa]o est[áa] no WhatsApp|is(n't| not) on WhatsApp)",
     re.IGNORECASE,
 )
+TXT_BOTAO_OK = re.compile(r"^\s*OK\s*$", re.IGNORECASE)   # botão de avisos que cobrem a conversa
 
 PASTA_FALHAS = Path(__file__).resolve().parent / "falhas"   # prints das falhas, para diagnóstico
 
@@ -132,6 +133,7 @@ class WhatsApp:
                 return SEM_WHATSAPP, "número sem WhatsApp"
 
             self.page.wait_for_timeout(1500)  # deixa o histórico da conversa carregar
+            self._fechar_avisos()
             antes = self._id_ultima_mensagem()
             esperado = _normalizar(texto)
 
@@ -149,7 +151,7 @@ class WhatsApp:
                     self._limpar_caixa(caixa)
                     return FALHOU, f"texto na caixa não confere com a mensagem; nada foi enviado ({digitado[:60]!r})"
             self.page.keyboard.press("Enter")
-            self._confirmar(antes, texto)
+            self._confirmar(antes, texto, caixa)
             return ENVIADO, ""
         except ErroEnvio as e:
             return FALHOU, str(e)
@@ -157,6 +159,15 @@ class WhatsApp:
             return FALHOU, "timeout: " + str(e).splitlines()[0]
         except PlaywrightError as e:
             return FALHOU, str(e).splitlines()[0]
+
+    def _fechar_avisos(self) -> bool:
+        """Fecha avisos que cobrem a conversa (ex.: 'IA da Meta' com botão OK)."""
+        botao = self.page.get_by_role("button", name=TXT_BOTAO_OK).first
+        if botao.is_visible():
+            botao.click()
+            self.page.wait_for_timeout(800)
+            return True
+        return False
 
     def _texto_caixa(self, caixa) -> str:
         return _normalizar(caixa.inner_text(timeout=5000))
@@ -191,12 +202,23 @@ class WhatsApp:
         except PlaywrightTimeout:
             return None  # conversa nova, sem mensagens
 
-    def _confirmar(self, id_antes: str | None, texto: str) -> None:
+    def _confirmar(self, id_antes: str | None, texto: str, caixa) -> None:
         """Confirma que surgiu uma mensagem nova no fim da conversa contendo o início do texto."""
         trecho = next((l.strip() for l in texto.split("\n") if l.strip()), "")[:30]
+        esperado = _normalizar(texto)
         ultima = self.page.locator(SEL_LINHA_MSG).last
         limite = time.monotonic() + TIMEOUT_CONFIRMA_S
+        reenvios = 0
         while True:
+            # Um aviso pode ter aparecido no Enter e impedido o envio. Fecha e, se o texto
+            # ainda estiver na caixa (ou seja, não saiu), aperta Enter de novo.
+            if reenvios < 2 and self._fechar_avisos():
+                if self._texto_caixa(caixa) == esperado:
+                    caixa.click()
+                    self.page.keyboard.press("End")
+                    self.page.keyboard.press("Enter")
+                    reenvios += 1
+                    limite = time.monotonic() + TIMEOUT_CONFIRMA_S
             id_agora = self._id_ultima_mensagem()
             if id_agora and id_agora != id_antes:
                 try:
