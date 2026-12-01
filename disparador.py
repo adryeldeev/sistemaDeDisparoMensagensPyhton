@@ -100,33 +100,49 @@ def modo_teste(cfg: config.Config, variacoes: list[str], contatos: list[Contato]
           + (f" com os dados de '{contatos[0].nome}'" if contatos else "") + ":\n")
     print("   " + texto.replace("\n", "\n   ") + "\n")
 
-    from whatsapp import WhatsApp
-    with WhatsApp(cfg.perfil_dir) as wa:
+    if cfg.modo_envio == "api":
+        print(f"(pela API: vai o modelo '{cfg.api_template}', não o texto acima)\n")
+    with abrir_canal(cfg) as wa:
         wa.entrar()
-        status, erro = wa.enviar(numero, texto)
+        status, erro = wa.enviar(numero, texto, valores)
     registro.registrar(numero, NOME_TESTE, "", status, n, erro)
     print(f"Resultado: {status}" + (f" - {erro}" if erro else ""))
     return 0 if status == ENVIADO else 1
 
 
-def simular(variacoes: list[str], pendentes: list[Contato], cota: int) -> int:
+def abrir_canal(cfg: config.Config):
+    """WhatsApp Web (navegador) ou API oficial, conforme MODO_ENVIO."""
+    if cfg.modo_envio == "api":
+        from whatsapp_api import WhatsAppAPI
+        return WhatsAppAPI(cfg.api_token, cfg.api_phone_id, cfg.api_template,
+                           cfg.api_idioma, cfg.api_parametros, cfg.api_versao)
+    from whatsapp import WhatsApp
+    return WhatsApp(cfg.perfil_dir)
+
+
+def simular(cfg: config.Config, variacoes: list[str], pendentes: list[Contato], cota: int) -> int:
     print()
     selecionados = pendentes[:cota]
     for i, c in enumerate(selecionados, 1):
+        cabecalho = f"[{i}/{len(selecionados)}] {c.nome} - {tel_fmt(c.telefone)} (linha {c.linha})"
+        if cfg.modo_envio == "api":
+            valores = c.variaveis()
+            params = ", ".join(f"{{{{{j}}}}}={valores.get(p) or '(VAZIO: vai falhar)'}"
+                               for j, p in enumerate(cfg.api_parametros, 1))
+            print(f"{cabecalho} - modelo '{cfg.api_template}': {params}")
+            continue
         n, texto = montar_mensagem(variacoes, c.variaveis())
-        print(f"[{i}/{len(selecionados)}] {c.nome} - {tel_fmt(c.telefone)} (linha {c.linha}) - variação {n}")
+        print(f"{cabecalho} - variação {n}")
         print("   " + texto.replace("\n", "\n   ") + "\n")
     return len(selecionados)
 
 
 def disparar(cfg: config.Config, variacoes: list[str], pendentes: list[Contato],
              cota: int, registro: Registro, resumo: Counter) -> None:
-    from whatsapp import WhatsApp
-
     parada = Parada()
     signal.signal(signal.SIGINT, parada)
     enviados = 0
-    with WhatsApp(cfg.perfil_dir) as wa:
+    with abrir_canal(cfg) as wa:
         wa.entrar()
         for i, c in enumerate(pendentes, 1):
             if parada.pedida:
@@ -141,13 +157,13 @@ def disparar(cfg: config.Config, variacoes: list[str], pendentes: list[Contato],
 
             n, texto = montar_mensagem(variacoes, c.variaveis())
             print(f"[{i}/{len(pendentes)}] {c.nome} - {tel_fmt(c.telefone)} - variação {n}: ", end="", flush=True)
-            status, erro = wa.enviar(c.telefone, texto)
+            status, erro = wa.enviar(c.telefone, texto, c.variaveis())
             registro.registrar(c.telefone, c.nome, c.cidade, status, n, erro)
             resumo[status] += 1
             print(status + (f" - {erro}" if erro else ""), flush=True)
 
             if not wa.ativo:
-                print("O navegador foi fechado; encerrando.")
+                print(f"Envio interrompido: {getattr(wa, 'motivo_parada', '') or 'o navegador foi fechado'}.")
                 break
             if status == ENVIADO:
                 enviados += 1
@@ -234,7 +250,7 @@ def main(argv: list[str] | None = None) -> int:
         cota = min(len(pendentes), args.limite or len(pendentes))
         if restante_hoje < cota:
             print(f"Obs.: no envio real, hoje sairiam no máximo {restante_hoje} (limite diário).")
-        imprimir_resumo(resumo, faltam(), simulados=simular(variacoes, pendentes, cota))
+        imprimir_resumo(resumo, faltam(), simulados=simular(cfg, variacoes, pendentes, cota))
         return 0
 
     if restante_hoje == 0:

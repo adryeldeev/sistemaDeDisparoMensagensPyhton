@@ -26,6 +26,14 @@ class Config:
     arquivo_registro: Path
     perfil_dir: Path
     fuso: ZoneInfo = FUSO
+    # "navegador" (WhatsApp Web) ou "api" (API oficial do WhatsApp Business)
+    modo_envio: str = "navegador"
+    api_token: str = ""
+    api_phone_id: str = ""
+    api_template: str = ""
+    api_idioma: str = "pt_BR"
+    api_parametros: tuple[str, ...] = ("nome",)
+    api_versao: str = "v23.0"
 
 
 def _erro(msg: str) -> None:
@@ -80,7 +88,21 @@ def carregar() -> Config:
         arquivo_mensagens=_caminho(os.getenv("ARQUIVO_MENSAGENS", "mensagens.txt").strip()),
         arquivo_registro=BASE_DIR / "enviados.csv",
         perfil_dir=BASE_DIR / "perfil_whatsapp",
+        modo_envio=os.getenv("MODO_ENVIO", "navegador").strip().lower(),
+        api_token=os.getenv("WHATSAPP_TOKEN", "").strip(),
+        api_phone_id=os.getenv("WHATSAPP_PHONE_ID", "").strip(),
+        api_template=os.getenv("WHATSAPP_TEMPLATE", "").strip(),
+        api_idioma=os.getenv("WHATSAPP_TEMPLATE_IDIOMA", "pt_BR").strip(),
+        api_parametros=tuple(p.strip().lower() for p in os.getenv("WHATSAPP_TEMPLATE_PARAMETROS", "nome").split(",")
+                             if p.strip()),
+        api_versao=os.getenv("WHATSAPP_API_VERSAO", "v23.0").strip(),
     )
+    if cfg.modo_envio not in ("navegador", "api"):
+        _erro(f"MODO_ENVIO={cfg.modo_envio!r} inválido. Use navegador ou api.")
+    invalidos = [p for p in cfg.api_parametros if p not in ("nome", "cidade", "categoria")]
+    if invalidos:
+        _erro(f"WHATSAPP_TEMPLATE_PARAMETROS tem campo desconhecido: {', '.join(invalidos)} "
+              "(use nome, cidade ou categoria).")
     if cfg.intervalo_min < 0 or cfg.intervalo_min > cfg.intervalo_max:
         _erro("INTERVALO_MIN deve ser >= 0 e <= INTERVALO_MAX.")
     return cfg

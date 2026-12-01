@@ -101,7 +101,7 @@ class WhatsApp:
             self.page.wait_for_timeout(1000)
         raise RuntimeError("Não foi possível entrar no WhatsApp Web (QR code não lido a tempo?).")
 
-    def enviar(self, numero: str, texto: str) -> tuple[str, str]:
+    def enviar(self, numero: str, texto: str, valores: dict | None = None) -> tuple[str, str]:
         """Retorna (status, erro). Em caso de falha, salva um print em falhas/."""
         status, erro = self._enviar(numero, texto)
         if status == FALHOU and self.ativo:

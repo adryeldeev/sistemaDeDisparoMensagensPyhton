@@ -73,6 +73,17 @@ Enable-ScheduledTask  -TaskName "Disparador WhatsApp*"   # retomar
 Unregister-ScheduledTask -TaskName "Disparador WhatsApp*" -Confirm:$false   # remover
 ```
 
+## API oficial do WhatsApp Business (`MODO_ENVIO=api`)
+
+Envia pela Cloud API da Meta em vez do navegador ([whatsapp_api.py](whatsapp_api.py)). Histórico, limite diário, horários e "nunca enviar duas vezes" continuam iguais.
+
+> A política da Meta exige que o contato tenha **autorizado (opt-in)** receber mensagens da sua empresa. Enviar para listas frias leva a bloqueios, queda de qualidade e suspensão do número.
+
+- A primeira mensagem precisa ser um **modelo aprovado** no WhatsApp Manager. O `mensagens.txt` não é usado nesse modo. As variáveis `{{1}}`, `{{2}}`... do modelo recebem, em ordem, os campos de `WHATSAPP_TEMPLATE_PARAMETROS` (ex.: `nome`).
+- `ENVIADO` significa **aceito pela API**. A entrega e a leitura aparecem no WhatsApp Manager (o script não tem webhook).
+- Erros que afetam todos os envios (token expirado, modelo inexistente, conta bloqueada, limite por spam) param a execução na hora.
+- `--simular` mostra o modelo e os parâmetros de cada contato. `--teste` envia o modelo para `MEU_NUMERO_TESTE` (em modo de desenvolvimento, esse número precisa estar na lista de destinatários do app).
+
 ## Se parar de funcionar
 
 O WhatsApp Web muda o HTML de vez em quando. Os seletores estão todos no topo de [whatsapp.py](whatsapp.py). Ajuste-os ali.
