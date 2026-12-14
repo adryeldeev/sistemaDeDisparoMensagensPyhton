@@ -24,6 +24,7 @@ from registro import (ENVIADO, FALHOU, INVALIDO, NOME_TESTE, PULADO_DUPLICADO,
                       PULADO_TEM_SITE, SEM_WHATSAPP, Registro)
 
 ENVIOS_ATE_PAUSA_LONGA = 10
+MAX_FALHAS_SEGUIDAS = 3  # sinal de restrição ou problema geral: para a execução
 PAUSA_LONGA_S = (300, 600)
 JA_CONTATADO = "JA_CONTATADO"  # só para o resumo
 
@@ -142,6 +143,7 @@ def disparar(cfg: config.Config, variacoes: list[str], pendentes: list[Contato],
     parada = Parada()
     signal.signal(signal.SIGINT, parada)
     enviados = 0
+    falhas_seguidas = 0
     with abrir_canal(cfg) as wa:
         wa.entrar()
         for i, c in enumerate(pendentes, 1):
@@ -164,6 +166,11 @@ def disparar(cfg: config.Config, variacoes: list[str], pendentes: list[Contato],
 
             if not wa.ativo:
                 print(f"Envio interrompido: {getattr(wa, 'motivo_parada', '') or 'o navegador foi fechado'}.")
+                break
+            falhas_seguidas = falhas_seguidas + 1 if status == FALHOU else 0
+            if falhas_seguidas >= MAX_FALHAS_SEGUIDAS:
+                print(f"{MAX_FALHAS_SEGUIDAS} falhas seguidas: parando por segurança "
+                      "(pode ser restrição do WhatsApp). Confira o WhatsApp no celular antes de rodar de novo.")
                 break
             if status == ENVIADO:
                 enviados += 1
