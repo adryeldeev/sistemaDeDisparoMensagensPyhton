@@ -42,6 +42,9 @@ TIMEOUT_PENDENTE_MS = 20_000
 ATRASO_TECLA_S = (0.03, 0.08)
 
 
+PRONTO = "PRONTO"  # modo assistido: mensagem escrita, esperando a pessoa enviar
+
+
 class ErroEnvio(Exception):
     pass
 
@@ -60,13 +63,19 @@ class WhatsApp:
 
     def __enter__(self) -> "WhatsApp":
         self._pw = sync_playwright().start()
-        self._ctx = self._pw.chromium.launch_persistent_context(
-            str(self.perfil_dir),
-            headless=False,
-            no_viewport=True,
-            handle_sigint=False,  # Ctrl+C é tratado pelo disparador, não fecha o navegador
-            args=["--start-maximized"],
-        )
+        self._id_antes = None
+        try:
+            self._ctx = self._pw.chromium.launch_persistent_context(
+                str(self.perfil_dir),
+                headless=False,
+                no_viewport=True,
+                handle_sigint=False,  # Ctrl+C é tratado pelo disparador, não fecha o navegador
+                args=["--start-maximized"],
+            )
+        except PlaywrightError as e:
+            self._pw.stop()
+            raise RuntimeError("Não consegui abrir o navegador. Outra execução do disparador "
+                               f"pode estar usando o WhatsApp agora. ({str(e).splitlines()[0]})") from None
         self.page = self._ctx.pages[0] if self._ctx.pages else self._ctx.new_page()
         return self
 
@@ -168,6 +177,50 @@ class WhatsApp:
             self.page.wait_for_timeout(800)
             return True
         return False
+
+    # ---------- modo assistido: o script escreve, a pessoa envia ----------
+
+    def preparar(self, numero: str, texto: str) -> tuple[str, str]:
+        """Abre a conversa e deixa a mensagem escrita na caixa, SEM enviar.
+        Retorna (PRONTO, "") ou (SEM_WHATSAPP/FALHOU, erro)."""
+        try:
+            caixa = self.page.locator(SEL_CAIXA_TEXTO).first
+            invalido = self.page.get_by_text(TXT_NUMERO_INVALIDO).first
+            if not self._abrir_conversa(numero, caixa, invalido):
+                return FALHOU, "timeout: a conversa não abriu (2 tentativas de 30 s)"
+            if invalido.is_visible():
+                return SEM_WHATSAPP, "número sem WhatsApp"
+            self.page.wait_for_timeout(1500)
+            self._fechar_avisos()
+            self._id_antes = self._id_ultima_mensagem()
+            if not self._limpar_caixa(caixa):
+                return FALHOU, "não consegui limpar a caixa de texto"
+            self._inserir(texto)
+            if self._texto_caixa(caixa) != _normalizar(texto):
+                self._limpar_caixa(caixa)
+                return FALHOU, "não consegui escrever a mensagem na caixa"
+            self.page.bring_to_front()
+            return PRONTO, ""
+        except PlaywrightError as e:
+            return FALHOU, str(e).splitlines()[0]
+
+    def foi_enviada(self) -> bool:
+        """True quando surgiu uma mensagem nova na conversa e a caixa ficou vazia."""
+        try:
+            self._fechar_avisos()  # aviso da IA da Meta pode aparecer no Enter
+            id_agora = self._id_ultima_mensagem()
+            if not id_agora or id_agora == self._id_antes:
+                return False
+            return self._texto_caixa(self.page.locator(SEL_CAIXA_TEXTO).first) == ""
+        except PlaywrightError:
+            return False
+
+    def descartar_rascunho(self) -> None:
+        """Apaga a mensagem escrita, para não ficar rascunho na conversa."""
+        try:
+            self._limpar_caixa(self.page.locator(SEL_CAIXA_TEXTO).first)
+        except PlaywrightError:
+            pass
 
     def _texto_caixa(self, caixa) -> str:
         return _normalizar(caixa.inner_text(timeout=5000))

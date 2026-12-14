@@ -5,13 +5,16 @@ Uso:
     python disparador.py contatos.xlsx --limite 30
     python disparador.py contatos.csv --teste
     python disparador.py contatos.csv --simular
+    python disparador.py contatos.csv --assistido  # o script escreve, você aperta Enter
 """
 from __future__ import annotations
 
 import argparse
+import queue
 import random
 import signal
 import sys
+import threading
 import time
 from collections import Counter
 from datetime import datetime
@@ -20,7 +23,7 @@ import config
 from contatos import (ColunasNaoEncontradas, Contato, Descartado, detectar_colunas,
                       ler_planilha, normalizar_telefone, preparar_contatos)
 from mensagens import carregar_variacoes, montar_mensagem
-from registro import (ENVIADO, FALHOU, INVALIDO, NOME_TESTE, PULADO_DUPLICADO,
+from registro import (DESCARTADO, ENVIADO, FALHOU, INVALIDO, NOME_TESTE, PULADO_DUPLICADO,
                       PULADO_TEM_SITE, SEM_WHATSAPP, Registro)
 
 ENVIOS_ATE_PAUSA_LONGA = 10
@@ -86,6 +89,8 @@ def imprimir_resumo(resumo: Counter, faltam: int, simulados: int | None = None) 
     print(f"Inválidos:         {resumo[INVALIDO]}")
     print(f"Pulados:           {pulados}  (tem site: {resumo[PULADO_TEM_SITE]}, "
           f"duplicados: {resumo[PULADO_DUPLICADO]}, já contatados antes: {resumo[JA_CONTATADO]})")
+    if resumo[DESCARTADO]:
+        print(f"Descartados por você: {resumo[DESCARTADO]}")
     print(f"Faltam na planilha: {faltam}")
     print("============================")
 
@@ -185,6 +190,92 @@ def disparar(cfg: config.Config, variacoes: list[str], pendentes: list[Contato],
                 print("Todos os contatos da planilha foram processados.")
 
 
+def _ler_terminal(fila: queue.Queue) -> None:
+    """Lê comandos do terminal numa thread separada, para o script poder vigiar o WhatsApp ao mesmo tempo."""
+    while True:
+        try:
+            fila.put(input())
+        except (EOFError, OSError):
+            fila.put("s")
+            return
+
+
+def assistir(cfg: config.Config, variacoes: list[str], pendentes: list[Contato],
+             cota: int, registro: Registro, resumo: Counter) -> None:
+    """Modo assistido: o script abre a conversa com a mensagem escrita; você confere e aperta Enter no WhatsApp."""
+    from whatsapp import PRONTO, WhatsApp
+
+    comandos: queue.Queue = queue.Queue()
+    threading.Thread(target=_ler_terminal, args=(comandos,), daemon=True).start()
+    print("MODO ASSISTIDO: a mensagem aparece escrita no WhatsApp. Confira e aperte Enter LÁ para enviar.\n"
+          "No terminal (digite e aperte Enter): p = pular este contato | x = nunca enviar para ele | s = sair\n")
+    enviados = 0
+    ultimo_envio: float | None = None
+    with WhatsApp(cfg.perfil_dir) as wa:
+        wa.entrar()
+        for i, c in enumerate(pendentes, 1):
+            if enviados >= cota:
+                print(f"\nCota desta execução atingida ({cota} envios).")
+                break
+            if ultimo_envio is not None:
+                resta = cfg.intervalo_min - (time.monotonic() - ultimo_envio)
+                if resta > 0:
+                    print(f"   aguardando {resta:.0f}s antes do próximo (intervalo mínimo)...", flush=True)
+                    time.sleep(resta)
+
+            n, texto = montar_mensagem(variacoes, c.variaveis())
+            print(f"\n[{i}/{len(pendentes)}] {c.nome} - {tel_fmt(c.telefone)}", flush=True)
+            status, erro = wa.preparar(c.telefone, texto)
+            if status != PRONTO:
+                registro.registrar(c.telefone, c.nome, c.cidade, status, n, erro)
+                resumo[status] += 1
+                print(f"   {status}" + (f" - {erro}" if erro else ""))
+                if not wa.ativo:
+                    print("O navegador foi fechado; encerrando.")
+                    break
+                continue
+
+            print("   Pronta no WhatsApp: confira e aperte Enter lá. (p = pular | x = nunca enviar | s = sair)",
+                  flush=True)
+            while not comandos.empty():  # ignora o que foi digitado antes
+                comandos.get_nowait()
+            acao = None
+            while acao is None:
+                if not wa.ativo:
+                    acao = "fechado"
+                    break
+                try:
+                    cmd = comandos.get(timeout=0.7).strip().lower()
+                except queue.Empty:
+                    cmd = None
+                if cmd in ("p", "x", "s"):
+                    acao = cmd
+                elif cmd is not None:
+                    print("   Use p, x ou s. Para enviar, aperte Enter na janela do WhatsApp.", flush=True)
+                elif wa.foi_enviada():
+                    acao = "enviado"
+
+            if acao == "enviado":
+                registro.registrar(c.telefone, c.nome, c.cidade, ENVIADO, n, "")
+                resumo[ENVIADO] += 1
+                enviados += 1
+                ultimo_envio = time.monotonic()
+                print(f"   ENVIADO ({enviados}/{cota})", flush=True)
+                continue
+            wa.descartar_rascunho()
+            if acao == "x":
+                registro.registrar(c.telefone, c.nome, c.cidade, DESCARTADO, n, "descartado no modo assistido")
+                resumo[DESCARTADO] += 1
+                print("   descartado: não vai receber mensagem")
+            elif acao == "p":
+                print("   pulado: volta numa próxima vez")
+            else:
+                print("\nEncerrando." if acao == "s" else "\nO navegador foi fechado; encerrando.")
+                break
+        else:
+            print("\nTodos os contatos da planilha foram processados.")
+
+
 def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -197,6 +288,8 @@ def main(argv: list[str] | None = None) -> int:
     modo = parser.add_mutually_exclusive_group()
     modo.add_argument("--teste", action="store_true", help="envia uma mensagem só para MEU_NUMERO_TESTE")
     modo.add_argument("--simular", action="store_true", help="não envia nada, só mostra o que faria")
+    modo.add_argument("--assistido", action="store_true",
+                      help="o script deixa a mensagem escrita no WhatsApp e você aperta Enter para enviar")
     args = parser.parse_args(argv)
     if args.limite is not None and args.limite < 1:
         parser.error("--limite deve ser 1 ou mais")
@@ -229,7 +322,10 @@ def main(argv: list[str] | None = None) -> int:
             return 1
 
     agora = datetime.now(cfg.fuso)
-    if not args.simular and not dentro_do_horario(cfg, agora):
+    if args.assistido and cfg.modo_envio != "navegador":
+        print("O modo assistido usa o WhatsApp Web: defina MODO_ENVIO=navegador no .env.")
+        return 1
+    if not (args.simular or args.assistido) and not dentro_do_horario(cfg, agora):
         print(f"Fora do horário de envio (seg a sex, {config.descrever_janelas(cfg.janelas)}, "
               f"horário de Brasília). Agora: {agora:%d/%m %H:%M}. Nada foi enviado.")
         return 0
@@ -272,7 +368,7 @@ def main(argv: list[str] | None = None) -> int:
     cota = min(restante_hoje, args.limite or restante_hoje)
     print(f"Vou enviar até {cota} mensagens agora.\n")
     try:
-        disparar(cfg, variacoes, pendentes, cota, registro, resumo)
+        (assistir if args.assistido else disparar)(cfg, variacoes, pendentes, cota, registro, resumo)
     except KeyboardInterrupt:
         print("\nInterrompido na hora. Confira no WhatsApp se o último contato recebeu a mensagem.")
     except RuntimeError as e:

@@ -61,6 +61,22 @@ Variações separadas por uma linha só com `---`. Uma é sorteada por contato.
 
 `enviados.csv` tem as colunas `data_hora, telefone, nome, cidade, status, variacao, erro`. Status: `ENVIADO`, `FALHOU`, `SEM_WHATSAPP`, `INVALIDO`, `PULADO_TEM_SITE`, `PULADO_DUPLICADO`.
 
+## Modo assistido (você envia)
+
+```powershell
+python disparador.py --assistido              # usa PLANILHA do .env
+python disparador.py contatos.csv --assistido --limite 10
+```
+
+O script abre a conversa do próximo contato no WhatsApp Web com a mensagem **já escrita**. Você confere (pode editar) e aperta **Enter na janela do WhatsApp** para enviar. O script percebe o envio, registra no `enviados.csv` e abre o próximo.
+
+No terminal, digite e aperte Enter:
+- `p`: pular este contato agora (ele volta numa próxima vez)
+- `x`: nunca enviar para ele (registrado como `DESCARTADO`)
+- `s`: sair
+
+Valem o limite diário, o "nunca enviar duas vezes" e um intervalo mínimo de `INTERVALO_MIN` segundos entre um envio e o próximo. O horário comercial não é exigido, porque quem envia é você. Não rode junto com o envio automático: os dois usam o mesmo WhatsApp Web.
+
 ## Envio automático (Agendador de Tarefas)
 
 Sem informar arquivo, o script usa `PLANILHA` do `.env`. O [executar.bat](executar.bat) roda assim e grava a saída em `disparo.log`. O [executar-oculto.vbs](executar-oculto.vbs) chama o `.bat` sem janela de console, para ela não ser fechada sem querer. Só o Chromium aparece: não clique nem digite nele enquanto estiver enviando.

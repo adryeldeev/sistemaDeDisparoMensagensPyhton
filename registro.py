@@ -12,6 +12,7 @@ SEM_WHATSAPP = "SEM_WHATSAPP"
 INVALIDO = "INVALIDO"
 PULADO_TEM_SITE = "PULADO_TEM_SITE"
 PULADO_DUPLICADO = "PULADO_DUPLICADO"
+DESCARTADO = "DESCARTADO"  # modo assistido: a pessoa escolheu nunca enviar para este contato
 
 COLUNAS = ["data_hora", "telefone", "nome", "cidade", "status", "variacao", "erro"]
 
@@ -19,7 +20,7 @@ COLUNAS = ["data_hora", "telefone", "nome", "cidade", "status", "variacao", "err
 NOME_TESTE = "[TESTE]"
 
 # Números com estes status não são contatados de novo, em nenhuma planilha.
-STATUS_JA_CONTATADO = {ENVIADO, SEM_WHATSAPP}
+STATUS_JA_CONTATADO = {ENVIADO, SEM_WHATSAPP, DESCARTADO}
 
 # Depois de tantas falhas, o número é deixado de lado
 MAX_FALHAS = 3
