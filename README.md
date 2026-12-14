@@ -61,12 +61,27 @@ Variações separadas por uma linha só com `---`. Uma é sorteada por contato.
 
 `enviados.csv` tem as colunas `data_hora, telefone, nome, cidade, status, variacao, erro`. Status: `ENVIADO`, `FALHOU`, `SEM_WHATSAPP`, `INVALIDO`, `PULADO_TEM_SITE`, `PULADO_DUPLICADO`.
 
+## Comando `disparador` (de qualquer terminal)
+
+A pasta do projeto está no PATH do usuário, e o [disparador.cmd](disparador.cmd) já usa o Python do `.venv`. Em qualquer terminal novo, de qualquer pasta:
+
+```powershell
+disparador --assistido     # modo assistido
+disparador --simular       # mostra o que faria
+disparador --teste         # 1 mensagem para MEU_NUMERO_TESTE
+disparador                 # envio automático
+```
+
+Para configurar em outro computador: `[Environment]::SetEnvironmentVariable("Path", [Environment]::GetEnvironmentVariable("Path","User") + ";<pasta do projeto>", "User")` e abra um terminal novo.
+
 ## Modo assistido (você envia)
 
 ```powershell
-python disparador.py --assistido              # usa PLANILHA do .env
-python disparador.py contatos.csv --assistido --limite 10
+disparador --assistido                         # usa PLANILHA do .env
+disparador contatos.csv --assistido --limite 10
 ```
+
+Também dá para abrir com duplo clique no [assistido.bat](assistido.bat).
 
 O script abre a conversa do próximo contato no WhatsApp Web com a mensagem **já escrita**. Você confere (pode editar) e aperta **Enter na janela do WhatsApp** para enviar. O script percebe o envio, registra no `enviados.csv` e abre o próximo.
 
